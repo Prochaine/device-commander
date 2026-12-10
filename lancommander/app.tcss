@@ -1,0 +1,385 @@
+/* Vzhled inspirovaný Midnight Commanderem */
+
+Screen {
+    background: #000080;
+    color: #c0c0c0;
+    layout: vertical;
+}
+
+#menubar {
+    height: 1;
+    background: #00aaaa;
+    color: #000000;
+}
+
+#panels {
+    height: 1fr;
+}
+
+.panel {
+    width: 1fr;
+    height: 100%;
+    background: #000080;
+    border: double #c0c0c0;
+    border-title-align: center;
+    border-title-color: #c0c0c0;
+}
+
+.panel:focus-within {
+    border: double #ffffff;
+    border-title-color: #000000;
+    border-title-background: #00aaaa;
+    border-title-style: bold;
+}
+
+#left {
+    width: 3fr;
+}
+
+#right {
+    width: 2fr;
+}
+
+/* rozložení "bottom": detail pod seznamem, info a výstupy vedle sebe */
+#panels.bottom {
+    layout: vertical;
+}
+
+#panels.bottom .panel {
+    width: 100%;
+}
+
+#panels.bottom #left {
+    height: 1fr;
+}
+
+#panels.bottom #right {
+    height: 45%;
+    min-height: 11;
+    layout: horizontal;
+}
+
+#panels.bottom #info {
+    width: 44;
+    height: 100%;
+    border-bottom: none;
+    border-right: solid #c0c0c0;
+}
+
+#panels.bottom #comps {
+    width: 1fr;
+}
+
+DataTable {
+    background: #000080;
+    color: #c0c0c0;
+    height: 1fr;
+    scrollbar-background: #000080;
+    scrollbar-color: #00aaaa;
+    scrollbar-size-vertical: 1;
+    scrollbar-size-horizontal: 0;
+}
+
+DataTable > .datatable--header {
+    background: #000080;
+    color: #ffff55;
+    text-style: bold;
+}
+
+DataTable > .datatable--even-row,
+DataTable > .datatable--odd-row {
+    background: #000080;
+}
+
+DataTable > .datatable--cursor {
+    background: #000080;
+    color: #c0c0c0;
+}
+
+DataTable:focus > .datatable--cursor {
+    background: #00aaaa;
+    color: #000000;
+}
+
+DataTable > .datatable--hover {
+    background: #000080;
+}
+
+DataTable > .datatable--header-hover {
+    background: #000080;
+}
+
+#info {
+    height: auto;
+    padding: 0 1;
+    border-bottom: solid #c0c0c0;
+}
+
+#status {
+    height: 1;
+    padding: 0 1;
+    background: #000080;
+    color: #ffff55;
+}
+
+#cmdline {
+    height: 1;
+    background: #000000;
+}
+
+#prompt {
+    width: auto;
+    background: #000000;
+    color: #c0c0c0;
+}
+
+#cmd, #cmd:focus {
+    border: none;
+    height: 1;
+    padding: 0;
+    background: #000000;
+    color: #ffffff;
+}
+
+#fkeys {
+    height: 1;
+}
+
+.fkey {
+    width: 1fr;
+    height: 1;
+    background: #00aaaa;
+    color: #000000;
+}
+
+.fkey:hover {
+    background: #55ffff;
+}
+
+/* ---------------------------------------------------------------- dialogy */
+
+ModalScreen {
+    align: center middle;
+    background: #000000 40%;
+}
+
+.dialog {
+    width: 64;
+    height: auto;
+    max-height: 90%;
+    background: #c0c0c0;
+    color: #000000;
+    border: double #ffffff;
+    border-title-align: center;
+    border-title-color: #000080;
+    border-title-style: bold;
+    padding: 1 2;
+}
+
+.dialog Label, .dialog .msg {
+    width: 100%;
+    color: #000000;
+}
+
+.dialog Input, .dialog Input:focus {
+    border: none;
+    height: 1;
+    padding: 0 1;
+    margin: 1 0 0 0;
+    background: #00aaaa;
+    color: #000000;
+}
+
+.dialog RadioSet {
+    background: #c0c0c0;
+    color: #000000;
+    border: none;
+    margin-top: 1;
+    width: 100%;
+}
+
+.dialog RadioSet:focus {
+    border: none;
+}
+
+.dialog RadioButton {
+    background: #c0c0c0;
+    color: #000000;
+}
+
+.dialog .row {
+    height: 1;
+    margin-top: 1;
+}
+
+.dialog .row Label {
+    width: 12;
+}
+
+.dialog .row Input, .dialog .row Input:focus {
+    width: 1fr;
+    margin: 0;
+}
+
+.dialog .row Input:disabled {
+    background: #a0a0a0;
+    color: #606060;
+}
+
+#err {
+    height: auto;
+    margin-top: 1;
+}
+
+.dialog .buttons {
+    height: auto;
+    margin-top: 1;
+    align-horizontal: center;
+}
+
+.dialog Button {
+    min-width: 6;
+    width: auto;
+    height: 1;
+    border: none;
+    margin: 0 1;
+    padding: 0;
+    background: #c0c0c0;
+    color: #000000;
+    text-style: none;
+}
+
+.dialog Button:focus {
+    background: #00aaaa;
+    color: #000000;
+    text-style: bold;
+}
+
+.dialog Button:hover {
+    background: #55ffff;
+    border: none;
+}
+
+.menu {
+    width: auto;
+    height: auto;
+    max-height: 90%;
+    background: #00aaaa;
+    border: double #ffffff;
+    border-title-align: center;
+    border-title-color: #000000;
+    border-title-style: bold;
+    padding: 0 1;
+}
+
+.menu OptionList {
+    width: auto;
+    height: auto;
+    max-height: 100%;
+    background: #00aaaa;
+    color: #000000;
+    border: none;
+    padding: 0;
+}
+
+.menu OptionList:focus {
+    border: none;
+    background-tint: transparent;
+}
+
+.menu OptionList > .option-list--option-highlighted,
+.menu OptionList:focus > .option-list--option-highlighted {
+    background: #000000;
+    color: #ffffff;
+    text-style: none;
+}
+
+.menu OptionList > .option-list--option-disabled {
+    color: #557777;
+}
+
+.menu OptionList > .option-list--separator {
+    color: #000000;
+}
+
+.viewer {
+    width: 92%;
+    height: 88%;
+    background: #000080;
+    color: #c0c0c0;
+    border: double #ffffff;
+    border-title-align: center;
+    border-title-color: #000000;
+    border-title-background: #00aaaa;
+    border-subtitle-align: right;
+    padding: 0 1;
+    scrollbar-background: #000080;
+    scrollbar-color: #00aaaa;
+}
+
+#audit {
+    height: 1fr;
+    background: #000080;
+}
+
+#audit-detail {
+    height: auto;
+    min-height: 3;
+    border-top: solid #00aaaa;
+    color: #ffffff;
+}
+
+#camera {
+    width: 100%;
+    height: 100%;
+    background: #000000;
+}
+
+#cam-status {
+    height: 1;
+    background: #000080;
+    color: #ffffff;
+}
+
+#cam-img {
+    height: 1fr;
+    width: 1fr;
+    background: #000000;
+    content-align: center middle;
+}
+
+#kind-filter SelectionList {
+    width: auto;
+    height: auto;
+    background: #00aaaa;
+    color: #000000;
+    border: none;
+    padding: 0 1;
+}
+
+#kind-buttons {
+    width: auto;
+    height: auto;
+    align-horizontal: center;
+    padding: 1 1 0 1;
+}
+
+#kind-buttons Button {
+    min-width: 10;
+    margin: 0 1;
+}
+
+#clients-box {
+    width: 100%;
+    height: 100%;
+}
+
+#clients-status {
+    height: 1;
+    background: #000080;
+    color: #ffffff;
+}
+
+#clients {
+    height: 1fr;
+}
