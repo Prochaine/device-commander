@@ -626,11 +626,12 @@ class CameraScreen(ModalScreen[None]):
 
 
 class KindFilterDialog(ModalScreen[Optional[set]]):
-    """Filtr typů zařízení: zaškrtávací seznam. Mezerník/klik = zaškrtnout, Enter = použít, a = vše/nic."""
+    """Filtr typů zařízení: [x] / [ ] u každého typu. Mezerník / klik = zaškrtnout, a = vše/nic, Enter = použít."""
 
     BINDINGS = [
         Binding("escape,f4,f10", "cancel", show=False),
         Binding("enter", "apply", show=False, priority=True),
+        Binding("space", "toggle", show=False),
         Binding("a,asterisk", "toggle_all", show=False),
         *ARROWS,
     ]
@@ -641,59 +642,69 @@ class KindFilterDialog(ModalScreen[Optional[set]]):
         self.kinds = kinds
         self.selected = set(selected) or {k for k, _, _ in kinds}
         self.total = total
+        self._width = max(len(label) for _, label, _ in kinds) + 2
+
+    def _prompt(self, kind: str, label: str, n: int) -> Text:
+        on = kind in self.selected
+        t = Text()
+        t.append("[x] " if on else "[ ] ", style="bold #ffff55 on #000080" if on else "#000000")
+        t.append(label.ljust(self._width), style="bold #000000" if on else "#005f5f")
+        t.append(f"{n:>4}", style="#000000" if n else "#005f5f")
+        return t
 
     def compose(self) -> ComposeResult:
-        from textual.widgets import SelectionList
-
-        width = max(len(label) for _, label, _ in self.kinds) + 2
-        items = [(Text(label.ljust(width)) + Text(f"{n:>4}", style="#404040" if not n else ""), k, k in self.selected)
-                 for k, label, n in self.kinds]
+        opts = [Option(self._prompt(k, label, n), id=k) for k, label, n in self.kinds]
         with Vertical(classes="menu", id="kind-filter") as v:
             v.border_title = " Zobrazit typy zařízení "
             v.border_subtitle = " mezerník · a = vše · Enter "
-            yield _edge_list(SelectionList)(*items, id="kinds")
-            with Horizontal(id="kind-buttons"):
-                yield Button("Použít", id="apply", variant="primary")
-                yield Button("Vše", id="all")
-                yield Button("Zrušit", id="cancel")
+            yield _edge_list(OptionList)(*opts, id="kinds")
+            with Horizontal(classes="buttons"):
+                yield Button(Text("[ Použít ]"), id="apply")
+                yield Button(Text("[ Vše ]"), id="all")
+                yield Button(Text("[ Zrušit ]"), id="cancel")
 
     def on_mount(self) -> None:
-        from textual.widgets import SelectionList
+        self.query_one("#kinds", OptionList).focus()
 
-        self.query_one(SelectionList).focus()
+    def _redraw(self) -> None:
+        ol = self.query_one("#kinds", OptionList)
+        for k, label, n in self.kinds:
+            ol.replace_option_prompt(k, self._prompt(k, label, n))
 
-    def _sel(self) -> set[str]:
-        from textual.widgets import SelectionList
+    def action_toggle(self) -> None:
+        ol = self.query_one("#kinds", OptionList)
+        if self.focused is not ol or ol.highlighted is None:
+            if isinstance(self.focused, Button):
+                self.focused.press()
+            return
+        self.selected ^= {self.kinds[ol.highlighted][0]}
+        self._redraw()
 
-        return set(self.query_one(SelectionList).selected)
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        self.selected ^= {event.option.id}  # klik myší
+        self._redraw()
+
+    def action_toggle_all(self) -> None:
+        allk = {k for k, _, _ in self.kinds}
+        self.selected = set() if self.selected == allk else allk
+        self._redraw()
+
+    def _done(self) -> None:
+        if not self.selected:
+            self.app.bell()
+            self.app.notify("Zaškrtněte aspoň jeden typ.", severity="warning")
+            return
+        self.dismiss(set(self.selected))
 
     def action_apply(self) -> None:
         if isinstance(self.focused, Button):
             self.focused.press()
-            return
-        sel = self._sel()
-        if not sel:
-            self.app.bell()
-            self.app.notify("Zaškrtněte aspoň jeden typ.", severity="warning")
-            return
-        self.dismiss(sel)
-
-    def action_toggle_all(self) -> None:
-        from textual.widgets import SelectionList
-
-        sl = self.query_one(SelectionList)
-        if len(sl.selected) == len(self.kinds):
-            sl.deselect_all()
         else:
-            sl.select_all()
+            self._done()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "apply":
-            sel = self._sel()
-            if sel:
-                self.dismiss(sel)
-            else:
-                self.app.notify("Zaškrtněte aspoň jeden typ.", severity="warning")
+            self._done()
         elif event.button.id == "all":
             self.dismiss({k for k, _, _ in self.kinds})
         else:

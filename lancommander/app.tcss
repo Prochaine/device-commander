@@ -348,7 +348,7 @@ ModalScreen {
     content-align: center middle;
 }
 
-#kind-filter SelectionList {
+#kind-filter OptionList {
     width: auto;
     height: auto;
     background: #00aaaa;
@@ -357,16 +357,34 @@ ModalScreen {
     padding: 0 1;
 }
 
-#kind-buttons {
+#kind-filter .buttons {
     width: auto;
-    height: auto;
+    height: 1;
+    margin-top: 1;
     align-horizontal: center;
-    padding: 1 1 0 1;
 }
 
-#kind-buttons Button {
-    min-width: 10;
+#kind-filter Button {
+    min-width: 6;
+    width: auto;
+    height: 1;
+    border: none;
     margin: 0 1;
+    padding: 0;
+    background: #c0c0c0;
+    color: #000000;
+    text-style: none;
+}
+
+#kind-filter Button:focus {
+    background: #000080;
+    color: #ffffff;
+    text-style: bold;
+}
+
+#kind-filter Button:hover {
+    background: #55ffff;
+    border: none;
 }
 
 #clients-box {
@@ -382,4 +400,12 @@ ModalScreen {
 
 #clients {
     height: 1fr;
+}
+
+#kind-filter OptionList > .option-list--option-highlighted {
+    background: #ffffff;
+}
+
+#kind-filter OptionList:focus > .option-list--option-highlighted {
+    background: #ffffff;
 }

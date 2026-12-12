@@ -39,6 +39,7 @@ Shelly, Tasmota, WLED, ESPHome, MikroTik, OpenWrt, UniFi, Hikvision a obecně č
   [b]F5[/], [b]u[/]          aktualizace firmwaru (když není známá nová verze, nejdřív ji zjistí)
   [b]F6[/], [b]Ctrl+R[/]     obnovit stav
   [b]F7[/]             přidat zařízení podle IP (typ se rozpozná sám), nebo celou síť 192.168.1.0/24
+                 (stejný dialog se otevře i po spuštění - s předvyplněnou sítí, kterou lze přepsat)
   [b]F8[/], [b]Delete[/]     odebrat ze seznamu
   [b]F9[/]             menu se všemi akcemi (šipky + Enter)
   [b]F10[/], [b]q[/], [b]Ctrl+C[/]  konec
@@ -219,8 +220,10 @@ class DeviceManager(App):
         self.set_interval(1.0, self.auto_refresh)
         if self.devices:
             self.refresh_all()
-        if self.scan_on_start or not self.devices:
+        if self.scan_on_start or self.cli_subnets:  # --scan / --subnet / --host síť: hledat hned
             self.action_scan(ask=False)
+        elif not self.devices:  # jinak se zeptat, co prohledat (předvyplněná síť jde přepsat na jinou)
+            self.action_add(startup=True)
 
     async def on_unmount(self) -> None:
         for drv in self.drivers.values():
@@ -1030,16 +1033,29 @@ class DeviceManager(App):
         await self.drv(dev).network(dev, self.current_item() if self.in_detail() else None)
 
     @work(group="action")
-    async def action_add(self) -> None:
-        txt = await self.push_screen_wait(
-            InputDialog("Přidat zařízení",
-                        "IP adresa, hostname nebo celá síť (192.168.1.0/24 = prohledá ji);\n"
-                        "více položek oddělte čárkou. MikroTik i api:// / https://, port :8080:",
-                        placeholder="192.168.1.50  nebo  192.168.1.0/24")
-        )
+    async def action_add(self, startup: bool = False) -> None:
+        if startup:
+            dialog = InputDialog(
+                "Přidat zařízení / prohledat síť",
+                "Síť k prohledání (předvyplněná je naposledy použitá, jinak lokální) - lze ji přepsat\n"
+                "na jinou (např. přes VPN), nebo zadat IP adresu zařízení; více položek oddělte čárkou.\n"
+                "Esc = nic nehledat (později F3 = hledat, F7 = přidat):",
+                value=", ".join(self._default_scan_nets()), placeholder="192.168.1.0/24  nebo  192.168.1.50")
+        else:
+            dialog = InputDialog("Přidat zařízení",
+                                 "IP adresa, hostname nebo celá síť (192.168.1.0/24 = prohledá ji);\n"
+                                 "více položek oddělte čárkou. MikroTik i api:// / https://, port :8080:",
+                                 placeholder="192.168.1.50  nebo  192.168.1.0/24")
+        txt = await self.push_screen_wait(dialog)
         if not txt or not txt.strip():
+            if startup:
+                self.set_status("Nic se nehledá. F3 = hledat v síti, F7 = přidat zařízení nebo síť.")
             return
         hosts, nets = split_hosts_nets(txt.replace(";", ",").replace(" ", ",").split(","))
+        if startup and nets:  # zapamatovat pro příští spuštění (lokální síť se neukládá - zjistí se sama)
+            local = [str(n) for n in local_networks()]
+            self.config.subnets = [] if sorted(nets) == sorted(local) else nets
+            self.config.save()
         for host in hosts:
             await self._add_host(host)
         if nets:

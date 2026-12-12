@@ -4,7 +4,21 @@ Textové rozhraní ve stylu Midnight Commanderu pro správu zařízení v lokál
 **Shelly** (Gen1–Gen4), **Tasmota**, **WLED**, **ESPHome**, **MikroTik** (RouterOS 6 i 7), **OpenWrt**,
 **UniFi** (Network controller), **Hikvision** (kamery, NVR, DVR) a obecně cokoli s **SNMP** (switche, UPS,
 tiskárny, NAS).
-Vzniklo sloučením Shelly Commanderu (`shellyc`) a MikroTik Commanderu (`mtc`).
+
+![Přehled zařízení](docs/prehled.svg)
+
+<details>
+<summary>Další ukázky: detail MikroTiku, filtr typů, připojení klienti, náhled kamery</summary>
+
+![Detail MikroTiku s rozhraními](docs/mikrotik.svg)
+![Filtr typů zařízení (F4)](docs/filtr.svg)
+![Připojení klienti UniFi (k)](docs/klienti.svg)
+![Náhled kamery v terminálu (i)](docs/kamera.svg)
+
+</details>
+
+Ukázky jsou z demo režimu (`./lc.sh --demo`) s falešnými zařízeními; vygeneruje je
+`tools/make_screenshots.py`.
 
 - **Levý panel:** všechna zařízení v jednom seznamu (typ, název, stav, zátěž = příkon / CPU, model, verze FW, adresa)
 - **Spodní panel** (klávesou `l` lze přesunout vpravo): detail zařízení a jeho položky – u Shelly a Tasmoty
@@ -22,8 +36,7 @@ cd device-commander
 ./lc.sh --demo            # vyzkoušení na falešných zařízeních (všechny podporované typy)
 ```
 
-Při prvním spuštění se do `~/.config/lc/config.json` převezmou zařízení a hesla z `~/.config/shellyc`
-a `~/.config/mtc` (původní soubory zůstanou beze změny).
+Konfigurace a uložená hesla jsou v `~/.config/lc/config.json`.
 
 Příkaz `lc` lze nalinkovat do PATH: `ln -s "$PWD/lc.sh" ~/.local/bin/lc` (spustit v adresáři projektu).
 
@@ -32,7 +45,9 @@ Potřebuje Python 3.10+ a Linux / macOS; závislosti: textual, httpx, zeroconf, 
 ## Použití
 
 ```bash
-lc                              # začne s prázdným seznamem a hned hledá v síti (hesla zůstávají uložená)
+lc                              # začne s prázdným seznamem a nabídne dialog Přidat s předvyplněnou sítí
+                                #   (lokální, nebo naposledy použitou) - lze ji přepsat na jinou, např. přes VPN
+lc --scan                       # rovnou hledat v síti bez dotazu
 lc --last                       # načte zařízení z minulého spuštění (bez hledání; s --scan i hledá)
 lc --type mikrotik,openwrt              # zobrazit jen tyto typy (v aplikaci F4)
 lc --subnet 192.168.1.0/24      # hledat v konkrétní podsíti
@@ -223,9 +238,10 @@ verzi na internetu (testy, sítě bez internetu).
 - `lancommander/drivers/shelly.py`, `tasmota.py`, `wled.py`, `esphome.py`, `mikrotik.py`, `openwrt.py`, `unifi.py`,
   `hikvision.py`, `snmp.py` – protokol, zobrazení a akce daného typu
 - `lancommander/discovery.py` – scan podsítě, mDNS, MNDP, SADP
+- `tools/make_screenshots.py` – snímky obrazovky do `docs/` z falešných zařízení
 - `lancommander/asciiart.py` – převod snímku kamery na ASCII art / barevný text
 - `lancommander/audit.py` – analýza sítě (společné kontroly; kontroly typu v `Driver.audit` / `audit_probe`)
-- `lancommander/config.py` – konfigurace, hesla, převzetí ze `shellyc` / `mtc`
+- `lancommander/config.py` – konfigurace a hesla
 - `lancommander/widgets.py` – dialogy, prohlížeč, lišta F-kláves
 
 Nový typ zařízení = nový modul v `lancommander/drivers/` (podtřída `Driver`) a záznam v `DRIVERS` v `lancommander/drivers/__init__.py`.

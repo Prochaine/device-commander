@@ -19,7 +19,7 @@ def default_path() -> Path:
     return config_home() / "lc" / "config.json"
 
 
-# Konfigurace původních samostatných aplikací - při prvním spuštění se z nich převezmou zařízení a hesla.
+# Konfigurace jiných nástrojů - pokud existuje, při prvním spuštění se z ní převezmou zařízení a hesla.
 LEGACY = {"shelly": "shellyc", "mikrotik": "mtc"}
 
 
@@ -57,7 +57,7 @@ class Config:
         return cfg
 
     def _migrate(self) -> None:
-        """Převezme zařízení a hesla z ~/.config/shellyc a ~/.config/mtc (původní soubory nemění)."""
+        """Převezme zařízení a hesla z konfigurace jiných nástrojů (ty soubory nemění)."""
         for kind, app in LEGACY.items():
             p = config_home() / app / "config.json"
             try:
