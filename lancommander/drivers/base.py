@@ -370,6 +370,13 @@ class Driver:
     async def clients(self, dev: Device, item: Any) -> list[Client]:
         return []
 
+    def boot_update_pending(self, dev: Device) -> bool:
+        """Čeká aktualizace zavaděče (MikroTik RouterBOOT)? F5 ji nabídne, když firmware aktuální je."""
+        return False
+
+    async def update_boot(self, devs: list[Device]) -> None:
+        pass
+
     async def kick_client(self, dev: Device, client: Client) -> None:
         """Odpojit klienta (Wi-Fi deauth - klient se obvykle hned znovu připojí)."""
         raise DeviceError("odpojení není podporované")

@@ -36,7 +36,8 @@ Shelly, Tasmota, WLED, ESPHome, MikroTik, OpenWrt, UniFi, Hikvision a obecně č
   [b]F2[/]             přejmenovat zařízení (v detailu: výstup / komentář rozhraní)
   [b]F3[/], [b]Ctrl+F[/]     hledat zařízení v síti - zeptá se na podsítě (přes VPN zadejte vzdálenou síť)
   [b]n[/]              nastavení sítě: DHCP / statická IP
-  [b]F5[/], [b]u[/]          aktualizace firmwaru (když není známá nová verze, nejdřív ji zjistí)
+  [b]F5[/], [b]u[/]          aktualizace firmwaru (dostupné verze se zjistí samy po přihlášení k zařízení);
+                 MikroTik s aktuálním RouterOS: upgrade RouterBOOT a restart
   [b]F6[/], [b]Ctrl+R[/]     obnovit stav
   [b]F7[/]             přidat zařízení podle IP (typ se rozpozná sám), nebo celou síť 192.168.1.0/24
                  (stejný dialog se otevře i po spuštění - s předvyplněnou sítí, kterou lze přepsat)
@@ -151,6 +152,8 @@ class DeviceManager(App):
         if isinstance(kind_filter, str):
             kind_filter = kind_filter.replace(";", ",").split(",")
         self.kind_filter: set[str] = {k.strip().lower() for k in kind_filter if k.strip()}  # prázdné = všechny
+        self._upd_checked: set[tuple[str, str]] = set()  # u kterých zařízení už proběhla kontrola aktualizací
+        self._upd_sem = asyncio.Semaphore(8)
         self.cam_mode = "blocks"  # režim náhledu kamery (c v náhledu; pamatuje se do konce běhu)
         self.devices: dict[str, Device] = {}
         self.marked: set[str] = set()
@@ -688,6 +691,7 @@ class DeviceManager(App):
         dev.polled = time.time()
         if dev.kind:
             await self.drv(dev).refresh(dev)
+            self._auto_check_updates(dev)
             return
         found = await self.detect(dev.host)
         if found is None:
@@ -697,6 +701,26 @@ class DeviceManager(App):
         self._replace(dev, found)
         found.polled = time.time()
         await self.drv(found).refresh(found)
+        self._auto_check_updates(found)
+
+    def _auto_check_updates(self, dev: Device) -> None:
+        """Po prvním úspěšném přihlášení k zařízení zjistit dostupné aktualizace (na pozadí, jednou za běh)."""
+        key = (dev.kind, dev.id or dev.host)
+        if not dev.ok or key in self._upd_checked or dev.fw_available or dev.updating_since:
+            return
+        self._upd_checked.add(key)
+
+        async def check() -> None:
+            async with self._upd_sem:
+                try:
+                    await self.drv(dev).check_updates(dev)
+                    await self.drv(dev).refresh(dev)  # nová verze se u některých typů projeví až ve stavu
+                except Exception:  # noqa: BLE001 - kontrola je jen informativní (F5 ji zopakuje s hlášením)
+                    return
+            if dev.fw_available and dev.host in self.devices:
+                self.refresh_views()
+
+        self.run_worker(check(), group="update-check")
 
     @work(group="refresh")
     async def refresh_all(self, devs: Optional[list[Device]] = None) -> None:
@@ -745,7 +769,7 @@ class DeviceManager(App):
                 if d.fw_available:
                     msg += f"\nJe k dispozici další aktualizace {d.fw_available} (aktualizuje se po krocích)."
                 if getattr(d, "fw_upgradable", False):
-                    msg += f"\nRouterBOOT {d.fw_current} → {d.fw_upgrade}: F9 → Upgrade RouterBOOT a restart."
+                    msg += f"\nRouterBOOT {d.fw_current} → {d.fw_upgrade}: F5 = upgrade RouterBOOT a restart."
                 self.notify(msg, title=f"Aktualizace {drv.fw_label} dokončena", timeout=15)
                 d.updating_since, d.updating_from = 0.0, ""
             elif elapsed > drv.update_timeout:
@@ -920,6 +944,11 @@ class DeviceManager(App):
             self.set_status(f"Aktualizace už probíhá: {', '.join(d.title for d in running)} - vyčkejte.")
             return
         devs = [d for d in targets if d.fw_available and d.ok]
+        boot = [d for d in targets if d.ok and not d.fw_available and self.drv(d).boot_update_pending(d)]
+        if not devs and boot:  # firmware aktuální, ale zavaděč (RouterBOOT) je starší -> aktualizovat ho
+            for drv, group in self.by_driver(boot):
+                await drv.update_boot(group)
+            return
         if not devs:
             targets = [d for d in targets if d.ok]
             if not targets:

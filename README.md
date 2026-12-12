@@ -73,7 +73,7 @@ a kamery s IP mimo naši síť) a MNDP (MikroTik Neighbor Discovery
 | **F2** | přejmenovat zařízení; v detailu výstup (Shelly, Tasmota) / komentář rozhraní (MikroTik) |
 | **F3** / Ctrl+F | hledat zařízení v síti |
 | `n` | nastavení sítě: DHCP / statická IP (MikroTik: na vybraném rozhraní) |
-| **F5** / `u` | aktualizace firmwaru (když není známá nová verze, nejdřív ji zjistí) |
+| **F5** / `u` | aktualizace firmwaru (dostupné verze se zjistí samy po přihlášení k zařízení; F5 bez známé verze zkontroluje znovu); u MikroTiku s aktuálním RouterOS upgrade RouterBOOT a restart |
 | **F6** / Ctrl+R | obnovit stav |
 | **F7** | přidat zařízení podle IP (typ se rozpozná; když neodpovídá, nabídne výběr typu), nebo celou síť `192.168.1.0/24` – prohledá ji a přidá nalezená zařízení; víc položek oddělte čárkou |
 | **F8** / Delete | odebrat ze seznamu |

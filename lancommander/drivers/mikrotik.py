@@ -476,7 +476,7 @@ class MikrotikDriver(Driver):
                  Enter na Wi-Fi rozhraní je otevře také; d = odpojit Wi-Fi klienta
   [b]n[/]              IPv4 na rozhraní: DHCP klient / statická adresa (+ výchozí brána a DNS)
   [b]F9[/] → Kanál      kanál aktualizací RouterOS: stable / long-term / testing / development
-  [b]F9[/] → RouterBOOT  upgrade firmwaru RouterBOOT (projeví se po restartu)
+  [b]F9[/] → RouterBOOT  upgrade firmwaru RouterBOOT a restart; když je RouterOS aktuální, stačí i F5
   [b]p[/]              fungující přihlašovací údaje se samy zkusí i na routerech, které přihlášení
                  odmítají (každá kombinace jen jednou)
   [b]:[/]              jako terminál RouterOS: [i]/ip address print[/], [i]/system/resource[/],
@@ -856,11 +856,22 @@ class MikrotikDriver(Driver):
             return
         lines = "\n".join(f"  {d.title}: {d.fw_current} → {d.fw_upgrade}" for d in devs[:10])
         if not await self.app.confirm(
-                "Upgrade RouterBOOT", f"Připravit upgrade RouterBOOT?\n\n{lines}\n\nPo upgradu je nutný restart."):
+                "Upgrade RouterBOOT", f"Upgradovat RouterBOOT a restartovat?\n\n{lines}\n\n"
+                                      "Nový RouterBOOT se nahraje při restartu, který proběhne hned po upgradu."):
             return
-        await self.app.run_on(devs, "Upgrade RouterBOOT", lambda d: self.call(d, "/system/routerboard/upgrade"))
-        if await self.app.confirm("Restart", "Restartovat teď, aby se RouterBOOT nahrál?"):
-            await self.app.run_on(devs, "Restart", self.reboot, delay=0)
+
+        async def upgrade(d: MikrotikDevice) -> None:
+            await self.call(d, "/system/routerboard/upgrade")
+            await self.reboot(d)
+
+        await self.app.run_on(devs, "Upgrade RouterBOOT a restart", upgrade, delay=0)
+
+    # F5, když je RouterOS aktuální: upgrade RouterBOOT
+    def boot_update_pending(self, dev: MikrotikDevice) -> bool:
+        return dev.fw_upgradable
+
+    async def update_boot(self, devs: list[MikrotikDevice]) -> None:
+        await self.act_upgrade_routerboard(devs)
 
     def rename_prompt(self, dev: MikrotikDevice) -> tuple[str, str, str]:
         return "Identita zařízení", "/system identity name:", dev.identity
