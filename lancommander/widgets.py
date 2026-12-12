@@ -656,20 +656,25 @@ class KindFilterDialog(ModalScreen[Optional[set]]):
         opts = [Option(self._prompt(k, label, n), id=k) for k, label, n in self.kinds]
         with Vertical(classes="menu", id="kind-filter") as v:
             v.border_title = " Zobrazit typy zařízení "
-            v.border_subtitle = " mezerník · a = vše · Enter "
+            v.border_subtitle = " mezerník · a = vše/nic · Enter "
             yield _edge_list(OptionList)(*opts, id="kinds")
             with Horizontal(classes="buttons"):
                 yield Button(Text("[ Použít ]"), id="apply")
-                yield Button(Text("[ Vše ]"), id="all")
+                yield Button(self._all_label(), id="all")
                 yield Button(Text("[ Zrušit ]"), id="cancel")
 
     def on_mount(self) -> None:
         self.query_one("#kinds", OptionList).focus()
 
+    def _all_label(self) -> Text:
+        """Tlačítko přepíná: vše zaškrtnuté -> [ Nic ], jinak [ Vše ]."""
+        return Text("[ Nic ]" if self.selected == {k for k, _, _ in self.kinds} else "[ Vše ]")
+
     def _redraw(self) -> None:
         ol = self.query_one("#kinds", OptionList)
         for k, label, n in self.kinds:
             ol.replace_option_prompt(k, self._prompt(k, label, n))
+        self.query_one("#all", Button).label = self._all_label()
 
     def action_toggle(self) -> None:
         ol = self.query_one("#kinds", OptionList)
@@ -706,7 +711,7 @@ class KindFilterDialog(ModalScreen[Optional[set]]):
         if event.button.id == "apply":
             self._done()
         elif event.button.id == "all":
-            self.dismiss({k for k, _, _ in self.kinds})
+            self.action_toggle_all()  # jen přepne zaškrtnutí, použije se až Enter / [ Použít ]
         else:
             self.dismiss(None)
 

@@ -88,7 +88,7 @@ a kamery s IP mimo naši síť) a MNDP (MikroTik Neighbor Discovery
 | `p` | přihlašovací údaje – fungující údaje se samy zkusí i na zařízeních stejného typu, která přihlášení odmítají (každá kombinace jen jednou) |
 | `v` | surová data zařízení / položky (JSON) |
 | `l` | rozložení: detail dole / vpravo |
-| **F4** / `t` | filtr typů zařízení – lze zaškrtnout víc typů (mezerník = zaškrtnout, `a` = vše/nic, Enter = použít); u každého typu je počet zařízení; akce i označení platí jen pro zobrazená |
+| **F4** / `t` | filtr typů zařízení – lze zaškrtnout víc typů (mezerník = zaškrtnout, `a` nebo tlačítko [ Vše ] / [ Nic ] = zaškrtnout vše / nic, Enter = použít); u každého typu je počet zařízení; akce i označení platí jen pro zobrazená |
 | `a` | analýza sítě (viz níže) |
 | `i` | náhled kamery v terminálu (viz níže) |
 | `k` | připojení klienti – UniFi, MikroTik, OpenWrt (viz níže) |
