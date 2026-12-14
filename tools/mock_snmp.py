@@ -5,7 +5,7 @@ Spuštění:  python tools/mock_snmp.py
 
   127.0.0.1:1161   switch "sw-patro" (8 portů, CPU), community public (čtení) / private (zápis)
   127.0.0.1:1162   UPS (UPS-MIB), community public
-  127.0.0.1:1163   tiskárna (Printer-MIB, 4 tonery), community public
+  127.0.0.1:1163   tiskárna (Printer-MIB: 4 tonery, zásobníky, počítadlo stran), community public
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ def enc_val(tag: int, val: object) -> bytes:
     if tag == OID:
         return enc_oid(str(val))
     if tag == OCTETS:
-        return tlv(OCTETS, str(val).encode())
+        return tlv(OCTETS, val if isinstance(val, bytes) else str(val).encode())
     return tlv(tag, b"")
 
 
@@ -172,6 +172,20 @@ def printer() -> Agent:
         a.set(f"1.3.6.1.2.1.43.11.1.1.6.1.{i}", OCTETS, name)
         a.set(f"1.3.6.1.2.1.43.11.1.1.8.1.{i}", INT, 100)
         a.set(f"1.3.6.1.2.1.43.11.1.1.9.1.{i}", INT, lvl)
+        a.set(f"1.3.6.1.2.1.43.11.1.1.3.1.{i}", INT, i)  # barva = index v colorant tabulce
+        a.set(f"1.3.6.1.2.1.43.11.1.1.5.1.{i}", INT, 3)  # toner
+        a.set(f"1.3.6.1.2.1.43.12.1.1.4.1.{i}", OCTETS, name.split()[0].lower())
+    # Printer-MIB: obecné údaje, počítadlo stran, zásobníky, displej; HOST-RESOURCES: stav tiskárny
+    a.set("1.3.6.1.2.1.43.5.1.1.16.1", OCTETS, "HP Color LaserJet Mock M454dw")
+    a.set("1.3.6.1.2.1.43.5.1.1.17.1", OCTETS, "MOCK12345")
+    a.set("1.3.6.1.2.1.43.10.2.1.4.1.1", 0x41, 12873)  # prtMarkerLifeCount (Counter32)
+    for i, (name, cap, lvl) in enumerate([("Tray 1", 100, -3), ("Tray 2", 250, 0)], 1):
+        a.set(f"1.3.6.1.2.1.43.8.2.1.9.1.{i}", INT, cap)
+        a.set(f"1.3.6.1.2.1.43.8.2.1.10.1.{i}", INT, lvl)
+        a.set(f"1.3.6.1.2.1.43.8.2.1.18.1.{i}", OCTETS, name)
+    a.set("1.3.6.1.2.1.43.16.5.1.2.1.1", OCTETS, "Ready")
+    a.set("1.3.6.1.2.1.25.3.5.1.1.1", INT, 3)  # hrPrinterStatus idle
+    a.set("1.3.6.1.2.1.25.3.5.1.2.1", OCTETS, bytes([0x20, 0x04]))  # dochází toner, prázdný zásobník
     return a
 
 

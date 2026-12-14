@@ -14,7 +14,7 @@ import httpx
 from rich.text import Text
 
 from ..fmt import LBL, fmt_uptime
-from .base import AuthRequired, Client, Credentials, Device, DeviceError, Driver, MenuItem, band_of, split_host
+from .base import AuthRequired, Client, Credentials, Device, DeviceError, Driver, MenuItem, Port, band_of, split_host
 
 
 class UnifiError(DeviceError):
@@ -52,6 +52,7 @@ class UnifiDevice(Device):
     unifi_os: bool = False
     base: str = ""  # https://host[:port]
     server_version: str = ""
+    console: str = ""  # UniFi OS: jméno a model konzole z /api/system
     sites: dict = field(default_factory=dict)  # name -> desc
     items: list[UnifiItem] = field(default_factory=list)
     raw: dict = field(default_factory=dict)
@@ -116,7 +117,8 @@ class UnifiDriver(Driver):
     help = """\
 [b #ffff55]UniFi[/] (Network aplikace na UniFi OS nebo controller :8443; lokální účet, bez 2FA)
   v detailu jsou AP, switche a brány controlleru
-  [b]k[/], [b]Enter[/]       připojení klienti (v detailu: klienti vybraného AP / switche), d = odpojit
+  [b]k[/]              připojení klienti (v detailu: klienti vybraného AP / switche), d = odpojit; na AP i [b]Enter[/]
+  [b]P[/]              v detailu na switchi / bráně: porty - stav, rychlost, provoz, PoE, co je připojené; i [b]Enter[/]
   [b]r[/]              v detailu: restart vybraného zařízení
   [b]F2[/]             v detailu: přejmenovat zařízení
   [b]F5[/]             aktualizovat firmware všech zařízení, která to nabízejí
@@ -171,6 +173,20 @@ class UnifiDriver(Driver):
                 dev.id = "unifi-" + str(meta.get("uuid") or dev.address)
                 dev.online = True
                 return dev
+            if os_:
+                # novější UniFi OS (UDR, UDM, UCG… ~2024+) pouští /proxy/network/status jen po přihlášení;
+                # konzoli pozná veřejné /api/system (model, jméno, MAC)
+                try:
+                    r = await http.get(base + "/api/system", timeout=timeout or 4.0)
+                    info = r.json()
+                except (httpx.HTTPError, ValueError):
+                    continue
+                if isinstance(info, dict) and isinstance(info.get("hardware"), dict) and info.get("mac"):
+                    dev = UnifiDevice(host=host, unifi_os=True, base=base)
+                    dev.id = "unifi-" + str(info["mac"]).lower()
+                    dev.console = f"{info.get('name') or ''} ({info['hardware'].get('shortname') or '?'})".strip()
+                    dev.online = True
+                    return dev
         raise UnifiError("není UniFi Network")
 
     async def _login(self, dev: UnifiDevice, cred: Optional[Credentials] = None) -> None:
@@ -189,7 +205,7 @@ class UnifiDriver(Driver):
     async def request(self, dev: UnifiDevice, method: str, path: str, body: Optional[dict] = None) -> Any:
         if not dev.base:
             probed = await self.probe(dev.host)
-            dev.base, dev.unifi_os = probed.base, probed.unifi_os
+            dev.base, dev.unifi_os, dev.console = probed.base, probed.unifi_os, probed.console
         http = self._client(dev.host)
         for attempt in range(2):
             if dev.host not in self._csrf and not http.cookies:
@@ -235,6 +251,12 @@ class UnifiDriver(Driver):
                         version=str(d.get("version") or ""),
                         upgrade_to=str(d.get("upgrade_to_firmware") or "") if d.get("upgradable") else "",
                         clients=d.get("num_sta"), uptime=d.get("uptime"), cpu=_num(ss.get("cpu")), raw=d))
+            if not dev.server_version:  # /status bez přihlášení neodpověděl - verze ze sysinfo
+                try:
+                    info = await self.request(dev, "GET", f"/api/s/{next(iter(dev.sites))}/stat/sysinfo") or []
+                    dev.server_version = str((info[0] if info else {}).get("version") or "")
+                except (httpx.HTTPError, ValueError, UnifiError, IndexError, AttributeError):
+                    pass
             items.sort(key=lambda i: (i.site, i.type, i.name.lower()))
             dev.items = items
             dev.raw = raw
@@ -269,7 +291,7 @@ class UnifiDriver(Driver):
     def info(self, dev: UnifiDevice) -> Text:
         t = Text()
         t.append("Typ:     ", LBL)
-        t.append(f"{dev.model_name}\n")
+        t.append(f"{dev.model_name}" + (f" – {dev.console}" if dev.console else "") + "\n")
         t.append("Network: ", LBL)
         t.append(f"{dev.server_version or '?'}\n")
         t.append("Adresa:  ", LBL)
@@ -308,7 +330,70 @@ class UnifiDriver(Driver):
         return item.name if item.type in ("AP", "switch") else None
 
     def clients_on_enter(self, dev: UnifiDevice, item: Optional[UnifiItem]) -> bool:
-        return item is not None and item.type in ("AP", "switch")
+        return item is not None and item.type == "AP"  # switch / brána: Enter = porty
+
+    # ------------------------------------------------------------------ porty
+    def ports_scope(self, dev: UnifiDevice, item: Optional[UnifiItem]) -> Optional[str]:
+        return item.name if item is not None and item.raw.get("port_table") else None
+
+    def ports_on_enter(self, dev: UnifiDevice, item: Optional[UnifiItem]) -> bool:
+        return item is not None and item.type != "AP" and bool(item.raw.get("port_table"))
+
+    async def ports(self, dev: UnifiDevice, item: UnifiItem) -> list[Port]:
+        devs = await self.request(dev, "GET", f"/api/s/{item.site}/stat/device") or []
+        me = next((d for d in devs if str(d.get("mac") or "").lower() == item.mac.lower()), None)
+        if me is None:
+            raise UnifiError("zařízení už controller nezná")
+        mac = item.mac.lower()
+        names = {str(d.get("mac") or "").lower(): str(d.get("name") or d.get("model") or d.get("mac")) for d in devs}
+        attached: dict[int, list[str]] = {}
+        # jiná zařízení UniFi připojená do tohoto (jejich uplink vede sem)
+        for d in devs:
+            up = d.get("uplink") or {}
+            if str(up.get("uplink_mac") or "").lower() == mac and up.get("uplink_remote_port"):
+                attached.setdefault(int(up["uplink_remote_port"]), []).append(names[str(d["mac"]).lower()])
+        # klienti na kabelu
+        try:
+            sta = await self.request(dev, "GET", f"/api/s/{item.site}/stat/sta") or []
+        except (httpx.HTTPError, UnifiError):
+            sta = []
+        for c in sta:
+            if c.get("is_wired") and str(c.get("sw_mac") or "").lower() == mac and c.get("sw_port"):
+                attached.setdefault(int(c["sw_port"]), []).append(
+                    str(c.get("name") or c.get("hostname") or c.get("ip") or c.get("mac")))
+        up = me.get("uplink") or {}
+        up_port, up_to = up.get("port_idx"), names.get(str(up.get("uplink_mac") or "").lower(), "")
+        out = []
+        for p in me.get("port_table") or []:
+            idx = p.get("port_idx")
+            uplink = bool(p.get("is_uplink")) or (idx is not None and idx == up_port)
+            conn = attached.get(int(idx), []) if idx is not None else []
+            if uplink:
+                conn = [f"↑ {up_to}" if up_to else ("↑ internet" if p.get("network_name") == "wan" else "↑ uplink"),
+                        *conn]
+            sp = p.get("speed") if p.get("up") else None
+            label = str(p.get("name") or "")
+            if label == f"Port {idx}":
+                label = ""
+            if p.get("network_name"):
+                label = (label + " " if label else "") + str(p["network_name"]).upper()
+            if "SFP" in str(p.get("media") or ""):
+                label = (label + " " if label else "") + str(p["media"])
+            poe = _num(p.get("poe_power")) if p.get("port_poe") or p.get("poe_enable") else None
+            out.append(Port(
+                key=str(idx if idx is not None else p.get("ifname") or p.get("name")),
+                name=str(idx if idx is not None else p.get("name") or "?"), label=label,
+                up=bool(p.get("up")), enabled=p.get("enable", True) is not False,
+                speed=(f"{sp // 1000} G" if sp >= 1000 and sp % 1000 == 0 else
+                       (f"{sp / 1000:g} G" if sp >= 1000 else f"{sp} M")) if isinstance(sp, int) and sp else "",
+                duplex=p.get("full_duplex", True) is not False,
+                rx_rate=(_num(p.get("rx_bytes-r")) or 0) * 8 if p.get("up") else None,
+                tx_rate=(_num(p.get("tx_bytes-r")) or 0) * 8 if p.get("up") else None,
+                rx_bytes=p.get("rx_bytes"), tx_bytes=p.get("tx_bytes"), poe=poe,
+                errors=sum(int(p.get(k) or 0) for k in ("rx_errors", "tx_errors")),
+                dropped=sum(int(p.get(k) or 0) for k in ("rx_dropped", "tx_dropped")),
+                connected=", ".join(conn), uplink=uplink, raw=p))
+        return out
 
     async def clients(self, dev: UnifiDevice, item: Optional[UnifiItem]) -> list[Client]:
         names = {i.mac.lower(): i.name for i in dev.items}

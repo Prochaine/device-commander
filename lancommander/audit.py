@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Optional
 
 from .discovery import _port_open as port_open
-from .discovery import dhcp_discover, identify, local_arp, local_ips, norm_mac, scan_networks
+from .discovery import WINDOWS, dhcp_discover, identify, local_arp, local_ips, norm_mac, scan_networks
 from .drivers.base import Device, split_host
 
 if TYPE_CHECKING:
@@ -176,7 +176,10 @@ def analyze_network(devs: list[Device], infos: list[tuple[Device, dict]], local:
         out.append(Finding(CRIT, "", "síť " + net, f"více DHCP serverů pro stejnou síť: {', '.join(sorted(who))}",
                            "ponechat DHCP jen na hlavním routeru (AP / switch: DHCP server vypnout); pokud jde "
                            "o oddělené segmenty (VLAN), je to v pořádku"))
-    if offers is None:
+    if offers is None and WINDOWS:
+        out.append(Finding(INFO, "", "síť", "aktivní hledání DHCP serverů neproběhlo (port 68 drží DHCP klient Windows)",
+                           "cizí DHCP servery se porovnávají jen podle konfigurace MikroTiků / OpenWrt"))
+    elif offers is None:
         out.append(Finding(INFO, "", "síť", "aktivní hledání DHCP serverů neproběhlo (port 68 vyžaduje práva root)",
                            "pro kontrolu cizích DHCP serverů spustit jednou s právy root (sudo)"))
     elif len(offers) > 1:

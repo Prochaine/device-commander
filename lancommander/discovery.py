@@ -8,43 +8,92 @@ import re
 import socket
 import struct
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional
+from urllib.parse import unquote
 
 from .drivers.mikrotik import MikrotikDevice
 
 SKIP_IFACES = ("lo", "docker", "br-", "veth", "virbr", "vmnet", "tun", "tap", "wg", "zt", "tailscale")
+WINDOWS = sys.platform == "win32"
+# Windows: názvy (InterfaceAlias) virtuálních a VPN rozhraní, jejichž sítě se neprohledávají
+SKIP_WIN_IFACES = ("loopback", "vethernet", "vmware", "virtualbox", "hyper-v", "wsl", "docker", "tailscale",
+                   "zerotier", "wireguard", "openvpn", "tap-", "npcap")
+
+
+def _run(cmd: list[str], timeout: float = 5) -> str:
+    """Spustí příkaz a vrátí jeho výstup ("" při chybě); na Windows bez blikajícího okna konzole."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _powershell(script: str) -> str:
+    """Windows: výstup skriptu PowerShellu (text s diakritikou má skript posílat přes EscapeDataString)."""
+    return _run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], timeout=10)
+
+
+_WIN_ADDRS: tuple[float, list[tuple[str, str, int]]] = (0.0, [])
+
+
+def _win_addresses() -> list[tuple[str, str, int]]:
+    """Windows: IPv4 adresy rozhraní [(název rozhraní, IP, prefix)]; výsledek platí 30 s (PowerShell je pomalý)."""
+    global _WIN_ADDRS
+    if time.monotonic() - _WIN_ADDRS[0] < 30:
+        return _WIN_ADDRS[1]
+    out = _powershell("Get-NetIPAddress -AddressFamily IPv4 | ForEach-Object "
+                      "{ \"$([uri]::EscapeDataString($_.InterfaceAlias))`t$($_.IPAddress)`t$($_.PrefixLength)\" }")
+    addrs = []
+    for line in out.splitlines():
+        parts = line.strip().split("\t")
+        if len(parts) == 3 and parts[2].isdigit():
+            addrs.append((unquote(parts[0]), parts[1], int(parts[2])))
+    _WIN_ADDRS = (time.monotonic(), addrs)
+    return addrs
+
+
+def _interfaces() -> list[tuple[str, str]]:
+    """IPv4 adresy rozhraní s globálním rozsahem: [(název rozhraní, "ip/prefix")]."""
+    if WINDOWS:
+        return [(alias, f"{ip}/{prefix}") for alias, ip, prefix in _win_addresses()
+                if not ip.startswith(("127.", "169.254."))
+                and not any(s in alias.lower() for s in SKIP_WIN_IFACES)]
+    out = _run(["ip", "-4", "-o", "addr", "show", "scope", "global"])
+    res = []
+    for line in out.splitlines():
+        m = re.search(r"^\d+:\s+(\S+)\s+inet\s+(\S+)", line)
+        if m and not m.group(1).startswith(SKIP_IFACES):
+            res.append((m.group(1), m.group(2)))
+    return res
 
 
 def local_ips() -> set[str]:
     """Vlastní IPv4 adresy tohoto počítače."""
-    try:
-        out = subprocess.run(["ip", "-4", "-o", "addr", "show"], capture_output=True, text=True, timeout=3).stdout
-    except (OSError, subprocess.SubprocessError):
-        return set()
+    if WINDOWS:
+        return {ip for _, ip, _ in _win_addresses()}
+    out = _run(["ip", "-4", "-o", "addr", "show"])
     return set(re.findall(r"inet\s+([\d.]+)/", out))
 
 
 def local_networks(max_hosts: int = 1024) -> list[ipaddress.IPv4Network]:
     """Vrátí IPv4 sítě lokálních rozhraní (příliš velké sítě zúží na /24 kolem vlastní IP)."""
     nets: list[ipaddress.IPv4Network] = []
-    try:
-        out = subprocess.run(
-            ["ip", "-4", "-o", "addr", "show", "scope", "global"], capture_output=True, text=True, timeout=3
-        ).stdout
-        for line in out.splitlines():
-            m = re.search(r"^\d+:\s+(\S+)\s+inet\s+(\S+)", line)
-            if not m or m.group(1).startswith(SKIP_IFACES):
-                continue
-            iface = ipaddress.ip_interface(m.group(2))
-            net = iface.network
-            if net.num_addresses > max_hosts:
-                net = ipaddress.ip_network(f"{iface.ip}/24", strict=False)
-            if net not in nets:
-                nets.append(net)  # type: ignore[arg-type]
-    except (OSError, subprocess.SubprocessError, ValueError):
-        pass
+    for _, addr in _interfaces():
+        try:
+            iface = ipaddress.ip_interface(addr)
+        except ValueError:
+            continue
+        net = iface.network
+        if net.num_addresses < 4:  # /31, /32 (VPN, point-to-point) - není co hledat
+            continue
+        if net.num_addresses > max_hosts:
+            net = ipaddress.ip_network(f"{iface.ip}/24", strict=False)
+        if net not in nets:
+            nets.append(net)  # type: ignore[arg-type]
     if not nets:
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -58,12 +107,12 @@ def local_networks(max_hosts: int = 1024) -> list[ipaddress.IPv4Network]:
 
 def default_gateway() -> str:
     """Výchozí brána tohoto počítače (pro předvyplnění statické IP)."""
-    try:
-        out = subprocess.run(["ip", "-4", "route", "show", "default"], capture_output=True, text=True, timeout=3).stdout
-        m = re.search(r"default via (\S+)", out)
-        return m.group(1) if m else ""
-    except (OSError, subprocess.SubprocessError):
-        return ""
+    if WINDOWS:
+        out = _powershell("Get-NetRoute -AddressFamily IPv4 -DestinationPrefix 0.0.0.0/0 | "
+                          "Sort-Object RouteMetric | Select-Object -First 1 -ExpandProperty NextHop")
+        return out.strip() if re.fullmatch(r"[\d.]+", out.strip()) and out.strip() != "0.0.0.0" else ""
+    m = re.search(r"default via (\S+)", _run(["ip", "-4", "route", "show", "default"]))
+    return m.group(1) if m else ""
 
 
 MDNS_SERVICES = {
@@ -226,8 +275,12 @@ def raise_fd_limit() -> int:
     """Zvýší limit otevřených souborů (soft) až na povolené maximum; vrátí výsledný limit.
 
     Běžný limit terminálu je 1024 - při hledání v síti by došly deskriptory a aplikace by zamrzla.
+    Na Windows takový limit není (vrací 0).
     """
-    import resource
+    try:
+        import resource
+    except ImportError:  # Windows
+        return 0
 
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     want = hard if hard != resource.RLIM_INFINITY else 65536
@@ -243,7 +296,10 @@ def raise_fd_limit() -> int:
 
 def socket_budget() -> int:
     """Kolik spojení smí hledání držet najednou: čtvrtina limitu, 32-512 (zbytek pro aplikaci a ovladače)."""
-    import resource
+    try:
+        import resource
+    except ImportError:  # Windows - limit deskriptorů neexistuje
+        return 256
 
     soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
     if soft == resource.RLIM_INFINITY:
@@ -279,6 +335,7 @@ async def _port_open(host: str, port: int, timeout: float) -> bool:
 
 
 SCAN_PORTS = (80, 443, 8443, 8291, 8728)  # HTTP, HTTPS / UniFi, Winbox, RouterOS API
+PRINTER_PORTS = (631, 9100)  # IPP, RAW tisk - zařízení s nimi není MikroTik
 
 
 async def scan_networks(
@@ -404,8 +461,16 @@ def norm_mac(mac: str) -> str:
 
 
 def local_arp() -> list[tuple[str, str]]:
-    """ARP tabulka tohoto počítače (Linux /proc/net/arp): [(ip, mac)]."""
+    """ARP tabulka tohoto počítače (Linux /proc/net/arp, Windows "arp -a"): [(ip, mac)]."""
     out = []
+    if WINDOWS:
+        for m in re.finditer(r"^\s*(\d+\.\d+\.\d+\.\d+)\s+((?:[0-9a-fA-F]{2}-){5}[0-9a-fA-F]{2})\s",
+                             _run(["arp", "-a"]), re.M):
+            mac = norm_mac(m.group(2))
+            # bez broadcastu a multicastu (statické záznamy Windows)
+            if mac and mac not in ("00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF") and not mac.startswith("01:00:5E"):
+                out.append((m.group(1), mac))
+        return out
     try:
         with open("/proc/net/arp", encoding="ascii") as f:
             next(f, None)
@@ -470,7 +535,8 @@ async def dhcp_discover(duration: float = 3.0) -> Optional[list[dict[str, str]]]
                 offers[o.get("server") or addr[0]] = o
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if not WINDOWS:  # na Windows by SO_REUSEADDR přebral port 68 systémovému DHCP klientovi
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     try:
         sock.bind(("", 68))

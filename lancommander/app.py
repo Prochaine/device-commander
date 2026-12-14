@@ -18,8 +18,8 @@ from textual.widgets import DataTable, Input, Label, Static
 
 from . import __version__
 from .config import Config
-from .discovery import (default_gateway, local_networks, mdns_discover, mndp_discover, sadp_device, sadp_discover,
-                        scan_networks)
+from .discovery import (PRINTER_PORTS, _port_open, default_gateway, local_networks, mdns_discover, mndp_discover,
+                        sadp_device, sadp_discover, scan_networks)
 from .drivers import DRIVERS, HTTP_KINDS, AuthRequired, Credentials, Device, Driver
 from .drivers.base import split_host
 from .fmt import LBL, fmt_power
@@ -52,6 +52,8 @@ Shelly, Tasmota, WLED, ESPHome, MikroTik, OpenWrt, UniFi, Hikvision a obecně č
   [b]F4[/], [b]t[/]          filtr typů zařízení (lze vybrat víc: mezerník = zaškrtnout, Enter = použít)
   [b]k[/]              připojení klienti (UniFi, MikroTik, OpenWrt): signál, rychlost, IP; v detailu jen
                  vybraného AP / rozhraní (na AP i Enter / klik); d = odpojit Wi-Fi klienta, o = řazení
+  [b]P[/]              porty switche / brány UniFi (v detailu, i Enter / klik): linka, rychlost, provoz,
+                 přeneseno, PoE, chyby a co je na portu připojené; o = řazení, d = skrýt porty bez linky
   [b]i[/]              náhled kamery v textu (i Enter / klik na kanál kamery v detailu); v okně c = režim
                  (bloky → ASCII → barevné ASCII), mezerník = pauza,
                  +/- = rychlost obnovy, ←/→ = další kamera NVR, s = uložit snímek
@@ -111,6 +113,7 @@ class DeviceManager(App):
         Binding("ctrl+c,ctrl+q", "quit", show=False, priority=True),
         Binding("i", "camera", show=False),
         Binding("k", "clients", show=False),
+        Binding("P", "ports", show=False),
         Binding("space", "toggle", show=False),
         Binding("tab", "switch_panel", show=False, priority=True),
         Binding("insert,ctrl+t", "mark", show=False),
@@ -637,16 +640,19 @@ class DeviceManager(App):
         return None
 
     def _open_item_camera(self) -> bool:
-        """Enter / klik na položku detailu: náhled kamery, nebo klienti AP. False = nic se neotevřelo."""
-        from .widgets import CameraScreen, ClientsScreen
+        """Enter / klik na položku detailu: náhled kamery, porty switche, nebo klienti AP. False = nic se neotevřelo."""
+        from .widgets import CameraScreen, ClientsScreen, PortsScreen
 
-        if isinstance(self.screen, (CameraScreen, ClientsScreen)):
+        if isinstance(self.screen, (CameraScreen, ClientsScreen, PortsScreen)):
             return True  # už otevřený (klik + Enter ze stejného kliknutí)
         key = self._item_camera()
         if key is not None:
             self.action_camera(key)
             return True
         dev, item = self.current_device(), self.current_item()
+        if dev and dev.ok and item is not None and self.drv(dev).ports_on_enter(dev, item):
+            self.action_ports()
+            return True
         if dev and dev.ok and item is not None and self.drv(dev).clients_on_enter(dev, item):
             self.action_clients()
             return True
@@ -672,6 +678,24 @@ class DeviceManager(App):
             return
         self.push_screen(ClientsScreen(f"Klienti - {dev.title}: {scope}", lambda: drv.clients(dev, item),
                                        lambda c: drv.kick_client(dev, c)))
+
+    def action_ports(self) -> None:
+        """Porty vybraného switche / brány (v detailu)."""
+        from .widgets import PortsScreen
+
+        dev = self.current_device()
+        if not dev:
+            return
+        drv = self.drv(dev)
+        item = self.current_item() if self.in_detail() else None
+        scope = drv.ports_scope(dev, item)
+        if scope is None:
+            self.set_status(f"{dev.title}: porty umí UniFi - vyberte v detailu switch nebo bránu (Tab).")
+            return
+        if not dev.ok:
+            self.set_status(f"{dev.title}: nejdřív se přihlaste (p).")
+            return
+        self.push_screen(PortsScreen(f"Porty - {dev.title}: {scope}", lambda: drv.ports(dev, item)))
 
     # ================================================================== obnova stavu
     def _interval(self, d: Device) -> float:
@@ -1033,7 +1057,7 @@ class DeviceManager(App):
         msg = f"Přihlašovací údaje pro {who}\n(prázdný uživatel = výchozí údaje):"
         if any(d.kind == "shelly" for d in devs):
             msg += "\nShelly Gen2+ používá vždy uživatele admin."
-        if any(d.kind == "snmp" for d in devs):
+        if any(d.kind in ("snmp", "printer") for d in devs):
             msg += "\nSNMP: heslo = community (uživatel se nepoužívá)."
         if any(d.kind == "hikvision" for d in devs):
             msg += "\nHikvision: po několika chybných heslech zamkne přihlášení na ~30 min."
@@ -1245,10 +1269,13 @@ class DeviceManager(App):
             self.set_status(f"Hledám: ověřuji {len(http)} adres s HTTP…")
             await asyncio.gather(*(probe(h, ([hints[h]] if h in hints else []) +
                                          [k for k in HTTP_KINDS if k != hints.get(h)]) for h in http))
+            # Winbox / API port: MikroTik nejdřív ověřit dotazem (port 8291 mají otevřený i jiná zařízení,
+            # např. tiskárny HP); neověřené se přidají až po SNMP, pokud se z nich nevyklube něco jiného
             mt = self.drivers["mikrotik"]
-            for h, p in ports.items():
-                if h not in found and h not in known and p & {8291, 8728}:
-                    found[h] = mt.new(h)
+            winbox = [h for h, p in ports.items() if h not in found and h not in known and p & {8291, 8728}]
+            if winbox:
+                self.set_status(f"Hledám: ověřuji {len(winbox)} adres s portem MikroTiku…")
+                await asyncio.gather(*(probe(h, ["mikrotik"]) for h in winbox))
             https = [h for h, p in ports.items() if h not in found and h not in known and p & {443, 8443}]
             if https:
                 self.set_status(f"Hledám: ověřuji {len(https)} adres s HTTPS (UniFi)…")
@@ -1259,6 +1286,18 @@ class DeviceManager(App):
             if rest:
                 self.set_status(f"Hledám: SNMP na {len(rest)} adresách…")
                 await asyncio.gather(*(probe(a, ["snmp"], timeout=1.0) for a in rest))
+            # tiskárny: jen mezi tím, co odpovědělo na SNMP
+            snmp_found = [h for h, d in found.items() if d.kind == "snmp"]
+            if snmp_found:
+                self.set_status(f"Hledám: tiskárny mezi {len(snmp_found)} zařízeními SNMP…")
+                await asyncio.gather(*(probe(h, ["printer"]) for h in snmp_found))
+            # MikroTik jen s Winboxem (API a web vypnuté) - ověřit nejde, přidá se podle portu
+            # (ne tam, kde běží tiskový server - IPP / RAW 9100)
+            async def winbox_only(h: str) -> None:
+                if not any(await asyncio.gather(*(_port_open(h, p, 1.0) for p in PRINTER_PORTS))):
+                    found[h] = mt.new(h)
+
+            await asyncio.gather(*(winbox_only(h) for h in winbox if h not in found))
 
             if only:  # jen zařízení v zadaných sítích
                 def inside(h: str) -> bool:
@@ -1322,6 +1361,8 @@ class DeviceManager(App):
         items += [
             ("Náhled kamery (ASCII art)", "i", "camera", bool(dev and self.drv(dev).cameras(dev))),
             ("Připojení klienti…", "k", "clients", bool(dev and dev.ok and self.drv(dev).clients_scope(dev, None))),
+            ("Porty a provoz…", "P", "ports", bool(dev and dev.ok and item is not None
+                                                  and self.drv(dev).ports_scope(dev, item))),
             ("Surová data (JSON)", "v", "view", has),
             None,
             ("Hledat zařízení v síti", "F3", "scan", True),

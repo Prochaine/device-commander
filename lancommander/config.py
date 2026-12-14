@@ -39,7 +39,7 @@ class Config:
     def load(cls, path: Optional[Path] = None) -> "Config":
         cfg = cls(path=path or default_path())
         try:
-            data = json.loads(cfg.path.read_text())
+            data = json.loads(cfg.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             if path is None:
                 cfg._migrate()
@@ -61,7 +61,7 @@ class Config:
         for kind, app in LEGACY.items():
             p = config_home() / app / "config.json"
             try:
-                data = json.loads(p.read_text())
+                data = json.loads(p.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
             for h in data.get("hosts", []):
@@ -93,7 +93,7 @@ class Config:
         tmp = self.path.with_suffix(".tmp")
         # soubor obsahuje hesla -> jen pro vlastníka
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
         os.replace(tmp, self.path)
 

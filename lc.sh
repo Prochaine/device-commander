@@ -34,7 +34,8 @@ if [[ "${1:-}" == "--demo" ]]; then
     HOSTS+=(--host http://127.0.0.1:8201 --host api://127.0.0.1:8731 --host api://127.0.0.1:8732 --host http://127.0.0.1:8202)
     for p in 8401 8402 8411 8412 8421 8441 8442; do HOSTS+=(--host "127.0.0.1:$p"); done
     HOSTS+=(--host http://127.0.0.1:8431)
-    for p in 1161 1162 1163; do HOSTS+=(--host "snmp:127.0.0.1:$p"); done
+    for p in 1161 1162; do HOSTS+=(--host "snmp:127.0.0.1:$p"); done
+    HOSTS+=(--host printer:127.0.0.1:1163)
     DEMO_CFG="${TMPDIR:-/tmp}/lc-demo.json"
     rm -f "$DEMO_CFG"
     LC_TASMOTA_LATEST=14.3.0 LC_WLED_LATEST=0.15.0 LC_ESPHOME_LATEST=2024.12.0 LC_OPENWRT_LATEST=24.10.0 \

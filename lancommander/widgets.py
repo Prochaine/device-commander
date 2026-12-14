@@ -907,3 +907,171 @@ class ClientsScreen(ModalScreen[None]):
     def action_close(self) -> None:
         self.workers.cancel_group(self, "clients")
         self.dismiss(None)
+
+
+class PortsScreen(ModalScreen[None]):
+    """Porty switche / brány: stav, rychlost, provoz, PoE a co je připojené. Obnovuje se sám."""
+
+    BINDINGS = [
+        Binding("escape,q,f10,P", "close", show=False),
+        Binding("enter", "details", show=False, priority=True),
+        Binding("r,f6", "refresh", show=False),
+        Binding("o", "sort", show=False),
+        Binding("d", "down", show=False),
+    ]
+    SORTS = [("port", "čísla portu"), ("traffic", "provozu"), ("connected", "připojení")]
+    COLS = [("port", "Port"), ("label", "Název"), ("state", "Stav"), ("speed", "Rychlost"), ("rx", "Přijímá"),
+            ("tx", "Odesílá"), ("rxb", "Přijato"), ("txb", "Odesláno"), ("poe", "PoE"), ("err", "Chyby / zahozené"),
+            ("connected", "Připojeno")]
+    INTERVAL = 10.0
+
+    def __init__(self, title: str, fetch) -> None:  # noqa: ANN001 - async () -> list[Port]
+        super().__init__()
+        self._title = title
+        self.fetch = fetch
+        self.ports: list = []
+        self.error = ""
+        self.updated = 0.0
+        self.sort_idx = 0
+        self.show_down = True
+        self._wake = None
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="viewer", id="ports-box") as v:
+            v.border_title = f" {self._title} "
+            v.border_subtitle = (" Přijímá / odesílá z pohledu portu · Enter = podrobnosti · o = řazení · "
+                                 "d = skrýt porty bez linky · r = obnovit · Esc ")
+            yield Static("", id="ports-status")
+            table = DataTableBase(cursor_type="row", id="ports")
+            for key, label in self.COLS:
+                table.add_column(label, key=key)
+            yield table
+
+    def on_mount(self) -> None:
+        import asyncio
+
+        self._wake = asyncio.Event()
+        self.query_one("#ports", DataTableBase).focus()
+        self.run_worker(self._loop(), exclusive=True, group="ports")
+
+    async def _loop(self) -> None:
+        import asyncio
+        import time
+
+        while True:
+            try:
+                self.ports = await self.fetch()
+                self.error, self.updated = "", time.time()
+            except Exception as e:  # noqa: BLE001 - chyba se ukáže v okně, obnova běží dál
+                self.error = str(e) or type(e).__name__
+            self._fill()
+            self._wake.clear()
+            try:
+                await asyncio.wait_for(self._wake.wait(), self.INTERVAL)
+            except asyncio.TimeoutError:
+                pass
+
+    @staticmethod
+    def _num(p) -> tuple:  # noqa: ANN001
+        return (0, int(p.name)) if p.name.isdigit() else (1, p.name)
+
+    def _sorted(self) -> list:
+        ports = [p for p in self.ports if self.show_down or p.up]
+        key = self.SORTS[self.sort_idx][0]
+        if key == "traffic":
+            return sorted(ports, key=lambda p: (-((p.rx_rate or 0) + (p.tx_rate or 0)), self._num(p)))
+        if key == "connected":
+            return sorted(ports, key=lambda p: (not p.connected, p.connected.lower(), self._num(p)))
+        return sorted(ports, key=self._num)
+
+    def _fill(self) -> None:
+        import time
+
+        from .fmt import fmt_bytes, rate_text
+
+        table = self.query_one("#ports", DataTableBase)
+        cur = None
+        if table.row_count and table.cursor_row is not None and table.cursor_row < table.row_count:
+            cur = table.coordinate_to_cell_key((table.cursor_row, 0)).row_key.value
+        table.clear()
+        rows = self._sorted()
+        for p in rows:
+            if not p.enabled:
+                st = Text("vypnutý", style="#808080")
+            elif p.up:
+                st = Text("linka", style="bold #55ff55")
+            else:
+                st = Text("bez linky", style="#808080")
+            speed = Text(p.speed + ("" if p.duplex or not p.up else " half"),
+                         style="bold #ffff55" if p.up and (not p.duplex or p.speed.endswith(" M")) else "")
+            poe = Text("" if p.poe is None else (f"{p.poe:.1f} W" if p.poe else "-"), justify="right")
+            if p.errors:
+                err = Text(f"{p.errors}", style="bold #ff5555", justify="right")
+                if p.dropped:
+                    err.append(f" +{p.dropped} zahoz.", style="#808080")
+            else:
+                err = Text(f"{p.dropped} zahoz." if p.dropped else "", style="#808080", justify="right")
+            name = Text(p.name, style="bold" if p.uplink else "")
+            table.add_row(name, p.label, st, speed, rate_text(p.rx_rate), rate_text(p.tx_rate),
+                          # bez linky čítače nic neříkají (SFP slot sdílený s jiným portem má jeho čísla)
+                          Text(fmt_bytes(p.rx_bytes) if p.up and p.rx_bytes else "", justify="right"),
+                          Text(fmt_bytes(p.tx_bytes) if p.up and p.tx_bytes else "", justify="right"),
+                          poe, err, Text(p.connected, style="bold #55ffff" if p.uplink else ""), key=p.key)
+        if cur is not None:
+            idx = next((i for i, p in enumerate(rows) if p.key == cur), None)
+            if idx is not None:
+                table.move_cursor(row=idx, animate=False)
+        up = sum(1 for p in self.ports if p.up)
+        watts = sum(p.poe or 0 for p in self.ports)
+        st = Text()
+        st.append(f" linka {up}/{len(self.ports)}", style="bold #ffff55")
+        if watts:
+            st.append(f" · PoE {watts:.1f} W")
+        if not self.show_down:
+            st.append(" · porty bez linky skryté")
+        st.append(f"  │ řazení podle {self.SORTS[self.sort_idx][1]}")
+        if self.updated:
+            st.append(f"  │ stav {time.strftime('%H:%M:%S', time.localtime(self.updated))}, každých {self.INTERVAL:g} s")
+        if self.error:
+            st.append(f"  │ {self.error}", style="bold #ff5555")
+        self.query_one("#ports-status", Static).update(st)
+
+    def current(self):  # noqa: ANN201 - Port | None
+        table = self.query_one("#ports", DataTableBase)
+        if not table.row_count:
+            return None
+        key = table.coordinate_to_cell_key((table.cursor_row, 0)).row_key.value
+        return next((p for p in self.ports if p.key == key), None)
+
+    def action_refresh(self) -> None:
+        if self._wake:
+            self._wake.set()
+
+    def action_sort(self) -> None:
+        self.sort_idx = (self.sort_idx + 1) % len(self.SORTS)
+        self._fill()
+
+    def action_down(self) -> None:
+        self.show_down = not self.show_down
+        self._fill()
+
+    def on_data_table_header_selected(self, event: DataTableBase.HeaderSelected) -> None:
+        col = {"rx": "traffic", "tx": "traffic", "rxb": "traffic", "txb": "traffic"}.get(
+            str(event.column_key.value), str(event.column_key.value))
+        keys = [k for k, _ in self.SORTS]
+        if col in keys:
+            self.sort_idx = keys.index(col)
+            self._fill()
+
+    def action_details(self) -> None:
+        import json
+
+        p = self.current()
+        if p is None:
+            return
+        self.app.push_screen(TextViewer(f"Port {p.name}" + (f" ({p.label})" if p.label else ""),
+                                        json.dumps(p.raw, indent=2, ensure_ascii=False, default=str)))
+
+    def action_close(self) -> None:
+        self.workers.cancel_group(self, "ports")
+        self.dismiss(None)

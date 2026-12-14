@@ -8,7 +8,7 @@ Spuštění:  python tools/mock_http_devices.py
   127.0.0.1:8411   ESPHome "Athom zásuvka" (relé, měření výkonu, tlačítko restart, verze)
   127.0.0.1:8412   ESPHome "Garážová vrata" s web_server auth  admin / tajne (cover, senzory)
   127.0.0.1:8421   OpenWrt "brana" (root / tajne)
-  http://127.0.0.1:8431   UniFi Network na UniFi OS (admin / tajne), 1 AP a 1 switch
+  http://127.0.0.1:8431   UniFi Network na UniFi OS (admin / tajne), AP, switch a brána s porty
   127.0.0.1:8441   Hikvision kamera (admin / tajne; starší FW s online aktualizací, hodiny ujeté o 7 min)
   127.0.0.1:8442   Hikvision NVR (admin / tajne; 4 IP kamery, 1 offline; 2 disky, jeden se SMART chybou)
   udp 37020        SADP odpovědi za obě Hikvision zařízení
@@ -295,9 +295,23 @@ class Unifi:
              "system-stats": {"cpu": "4.1", "mem": "41.0"}},
             {"_id": "d2", "mac": "f4:92:bf:00:00:02", "name": "Switch rack", "model": "USL16LP", "type": "usw",
              "state": 1, "ip": "192.168.1.21", "version": "7.1.26.15869", "upgradable": False, "num_sta": 9,
-             "uptime": 1200000, "system-stats": {"cpu": "12", "mem": "50"}},
+             "uptime": 1200000, "system-stats": {"cpu": "12", "mem": "50"},
+             "uplink": {"type": "wire", "uplink_mac": "f4:92:bf:00:00:03", "uplink_remote_port": 2, "port_idx": 16},
+             "port_table": []},
+            {"_id": "d3", "mac": "f4:92:bf:00:00:03", "name": "Brána", "model": "UXGLITE", "type": "uxg",
+             "state": 1, "ip": "192.168.1.1", "version": "4.0.6.6754", "upgradable": False, "num_sta": 0,
+             "uptime": 2400000, "system-stats": {"cpu": "7", "mem": "38"},
+             "uplink": {"type": "wire", "port_idx": 1}, "port_table": []},
         ]
+        self.devices[0]["uplink"] = {"type": "wire", "uplink_mac": "f4:92:bf:00:00:02", "uplink_remote_port": 1,
+                                     "port_idx": 1}
         ap, sw = "f4:92:bf:00:00:01", "f4:92:bf:00:00:02"
+        # porty: (index, linka, rychlost Mb/s, PoE W nebo None, průměrný provoz rx/tx B/s)
+        self.sw_ports = [(1, True, 1000, 9.8, (90000, 1200000)), (2, False, 0, 0.0, (0, 0)),
+                         (3, True, 1000, None, (2500000, 400000)), (4, True, 100, 4.2, (3000, 8000)),
+                         (5, False, 0, 0.0, (0, 0)), (6, False, 0, 0.0, (0, 0)),
+                         (7, True, 1000, None, (40000, 3100000)), (8, True, 10, 2.1, (200, 500))] + \
+                        [(i, False, 0, 0.0, (0, 0)) for i in range(9, 16)] + [(16, True, 1000, None, (3500000, 4000000))]
         wifi = [("iPhone-Jana", "192.168.1.101", -52, "na", 36, 866700, 780000),
                 ("Galaxy-Tab", "192.168.1.102", -71, "na", 36, 200000, 150000),
                 ("Shelly Plug", "192.168.1.110", -79, "ng", 6, 65000, 24000),
@@ -313,6 +327,24 @@ class Unifi:
                          for i, (n, ip, port) in enumerate([("NAS", "192.168.1.5", 3), ("TV-obyvak", "192.168.1.30", 7)],
                                                           1)]
         self.kicked: dict[str, float] = {}  # mac -> do kdy je odpojený
+
+    def _ports(self) -> None:
+        """Aktualizuje port_table switche a brány (provoz kolísá, čítače rostou s časem)."""
+        up = time.time() - START
+        def port(idx: int, link: bool, speed: int, poe, rate, **extra) -> dict:  # noqa: ANN001
+            rx, tx = (r * random.uniform(0.5, 1.5) for r in rate)
+            return {"port_idx": idx, "name": f"Port {idx}", "up": link, "enable": True, "speed": speed if link else 0,
+                    "full_duplex": link and idx != 8, "media": "GE", "rx_bytes-r": rx if link else 0.0,
+                    "tx_bytes-r": tx if link else 0.0, "rx_bytes": int(rate[0] * (up + 86400)) if link else 0,
+                    "tx_bytes": int(rate[1] * (up + 86400)) if link else 0, "port_poe": poe is not None,
+                    "poe_enable": poe is not None, "poe_power": f"{poe or 0:.2f}",
+                    "rx_errors": 17 if idx == 8 else 0, "tx_errors": 0, "rx_dropped": 42 if idx == 16 else 0,
+                    "tx_dropped": 0, "is_uplink": idx == 16, **extra}
+        self.devices[1]["port_table"] = [port(*p) for p in self.sw_ports]
+        self.devices[2]["port_table"] = [
+            port(1, True, 1000, None, (4200000, 900000), network_name="wan", is_uplink=True),
+            port(2, True, 1000, None, (4000000, 3500000), network_name="lan"),
+            port(3, False, 0, None, (0, 0), network_name="lan")]
 
     def handle(self, h: "Handler", path: str, body: dict | None) -> None:
         if path == "/proxy/network/status":
@@ -336,6 +368,7 @@ class Unifi:
         if api == "/api/self/sites":
             return ok([{"name": "default", "desc": "Domov"}])
         if api == "/api/s/default/stat/device":
+            self._ports()
             return ok(self.devices)
         if api == "/api/s/default/cmd/devmgr":
             d = next((x for x in self.devices if x["mac"] == body.get("mac")), None)

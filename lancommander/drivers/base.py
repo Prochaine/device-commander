@@ -175,6 +175,29 @@ class Client:
     raw: dict = field(default_factory=dict)
 
 
+@dataclass
+class Port:
+    """Port switche / brány (okno portů, klávesa P)."""
+
+    key: str  # jedinečný klíč v seznamu
+    name: str  # "1", "Port 1", "eth0"…
+    label: str = ""  # vlastní název / síť
+    up: bool = False
+    enabled: bool = True
+    speed: str = ""  # "1 G", "100 M"
+    duplex: bool = True
+    rx_rate: Optional[float] = None  # bit/s (z pohledu switche: přijato od připojeného zařízení)
+    tx_rate: Optional[float] = None
+    rx_bytes: Optional[int] = None
+    tx_bytes: Optional[int] = None
+    poe: Optional[float] = None  # W (None = port PoE nemá)
+    errors: int = 0  # chybné pakety (RX + TX)
+    dropped: int = 0  # zahozené pakety (RX + TX) - v malém množství běžné
+    connected: str = ""  # co je na portu připojené
+    uplink: bool = False  # port směrem k nadřazenému zařízení / do internetu
+    raw: dict = field(default_factory=dict)
+
+
 def ros_duration(s: Any) -> Optional[int]:
     """Doba ve formátu RouterOS ("1w2d03:04:05", "2h3m4s", "00:05:10") na sekundy."""
     if s in (None, ""):
@@ -380,6 +403,18 @@ class Driver:
     async def kick_client(self, dev: Device, client: Client) -> None:
         """Odpojit klienta (Wi-Fi deauth - klient se obvykle hned znovu připojí)."""
         raise DeviceError("odpojení není podporované")
+
+    # ------------------------------------------------------------------ porty (klávesa P)
+    def ports_scope(self, dev: Device, item: Any) -> Optional[str]:
+        """Popis zařízení, jehož porty lze ukázat (None = porty neumí)."""
+        return None
+
+    def ports_on_enter(self, dev: Device, item: Any) -> bool:
+        """Enter na položce detailu otevře okno portů."""
+        return False
+
+    async def ports(self, dev: Device, item: Any) -> list[Port]:
+        raise DeviceError("nepodporováno")
 
     # ------------------------------------------------------------------ náhled kamery (klávesa i)
     def cameras(self, dev: Device) -> list[tuple[str, str]]:
